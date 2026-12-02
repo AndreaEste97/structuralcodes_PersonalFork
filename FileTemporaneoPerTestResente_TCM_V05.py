@@ -42,10 +42,19 @@ Area_concrete=Area_gross-Area_reinf #area of the concrete [mm2]
 #print(Area_concrete)
 
 #bond
-Tau_law=np.array([-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.51,-0.53,-0.56,-0.6,-0.65,-0.7,-0.77,-0.85,-0.95,-1,-0.95,-0.85,
-                  -0.7,-0.5,0,0.5,0.7,0.85,0.95,1,0.95,0.85,0.77,0.70,.65,0.6,0.56,0.53,0.51,0.5,0.5,0.5,0.5,0.5,0.5])
-Slip_law=np.array([-2,-1.9,-1.8,-1.7,-1.6,-1.5,-1.4,-1.3,-1.2,-1.1,-1,-0.9,-0.8,-0.7,-0.6,-0.5,-0.4,-0.3,-0.2,-0.1,
+variabletau=1 #1=curva bond-slip, 0=tau costante
+if variabletau==1:
+    Tau_law=np.array([-0.5,-0.5,-0.5,-0.5,-0.5,-0.5,-0.51,-0.53,-0.56,-0.6,-0.65,-0.7,-0.77,-0.85,-0.95,-1,-0.95,-0.85,
+                      -0.7,-0.5,0,0.5,0.7,0.85,0.95,1,0.95,0.85,0.77,0.70,.65,0.6,0.56,0.53,0.51,0.5,0.5,0.5,0.5,0.5,0.5])
+    Tau_law=Tau_law*10
+    Slip_law=np.array([-2,-1.9,-1.8,-1.7,-1.6,-1.5,-1.4,-1.3,-1.2,-1.1,-1,-0.9,-0.8,-0.7,-0.6,-0.5,-0.4,-0.3,-0.2,-0.1,
                    0,0.1,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1,1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,2])
+elif variabletau==0:
+    Tau_law=np.array([-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,
+                    0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1])
+    Slip_law=np.array([-2,-1.9,-1.8,-1.7,-1.6,-1.5,-1.4,-1.3,-1.2,-1.1,-1,-0.9,-0.8,-0.7,-0.6,-0.5,-0.4,-0.3,-0.2,-0.00001,
+                   0,0.00001,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9,1,1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,2])
+
 if False:
     fig, ax = plt.subplots()
     ax.plot(Slip_law, Tau_law, '-k')
@@ -55,8 +64,9 @@ if False:
     plt.show()
 
 #calculate the slip(x) for an arbitrary max slip and length.
-Slip_extremity=0.1 #[mm]
-Length=1000        #[mm]
+#Eps_imposed=0.05/1000
+Slip_extremity=0.2 #[mm]
+Length=2000        #[mm]
 step=1             #[mm]
 Constant=4/(Young_modulus_reinf*D_reinf)+D_reinf*np.pi/(Young_modulus_concrete*Area_concrete)
 #print(Constant)
@@ -96,7 +106,7 @@ if not solution.success:
     raise RuntimeError("Slip differential equation did not converge: " + solution.message)
 
 slip_array = solution.sol(x_array)[0]
-print(slip_array)
+#print(slip_array)
 tau_array = bond_tau(slip_array)
 slip_derivative_array = solution.sol(x_array)[1]
 if False:
@@ -105,7 +115,7 @@ if False:
     ax.plot(x_array, tau_array, '-k')
     ax.grid()
     ax.set_xlabel('x [mm]')
-    ax.set_ylabel('slip [mm]')
+    ax.set_ylabel('slip [mm] , tau [MPa]')
     plt.show()
 #print(slip_array-initial_slip)
 #endregion
@@ -114,7 +124,7 @@ if False:
 # d(epsilon_concrete)/dx =
 # - pi * D_reinf * tau / (E_concrete * Area_concrete)
 
-dstrain_concrete_dx = (-np.pi * D_reinf * tau_array/ (Young_modulus_concrete * Area_concrete))
+dstrain_concrete_dx = (np.pi * D_reinf * tau_array/ (Young_modulus_concrete * Area_concrete))
 
 # Integrate backwards from x = Length_half
 # Boundary condition: epsilon_concrete(Length_half) = 0
@@ -187,13 +197,21 @@ if False:
 Force_steel=stress_reinf_array*Area_reinf
 Force_concrete=stress_concrete_array*Area_concrete
 
-fig, ax = plt.subplots()
-ax.plot(x_array, Force_steel, '-k')
-ax.plot(x_array, Force_concrete, '-k')
-ax.grid()
-ax.set_xlabel('x [mm]')
-ax.set_ylabel('F [N]')
-plt.show()
+F_total=np.average(Force_steel+Force_concrete)
+Force_concrete_perfectbond=F_total*(Area_concrete*Young_modulus_concrete)/(Area_concrete*Young_modulus_concrete+Area_reinf*Young_modulus_reinf)
+Force_concrete_failure=Area_concrete*Stress_failure_concrete
+#print("Force_concrete_perfectbond= "+str(int(Force_concrete_perfectbond))+" N")
+#print("Force_concrete_failure= "+str(int(Force_concrete_failure))+" N")
+#print("Force_concrete[0]= "+str(int(Force_concrete[0]))+" N")
+
+if True:
+    fig, ax = plt.subplots()
+    ax.plot(x_array, Force_steel, '-k')
+    ax.plot(x_array, Force_concrete, '-k')
+    ax.grid()
+    ax.set_xlabel('x [mm]')
+    ax.set_ylabel('F [N]')
+    plt.show()
 #endregion
 
 
