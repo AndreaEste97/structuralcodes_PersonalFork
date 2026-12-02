@@ -1,33 +1,111 @@
-"""Example of application of the TCM.
-Starts from an already published Structuralcodes example and continues."""
+"""Example of the generic Tension Chord Model with custom material laws."""
 
-import numpy as np
 import matplotlib.pyplot as plt
+import numpy as np
 from shapely import Polygon
 
-from structuralcodes import set_design_code
 from structuralcodes.geometry import SurfaceGeometry, add_reinforcement
-from structuralcodes.materials.concrete import create_concrete
-from structuralcodes.materials.reinforcement import create_reinforcement
+from structuralcodes.materials.basic import GenericMaterial
+from structuralcodes.materials.constitutive_laws import UserDefined
 from structuralcodes.sections import BeamSection
 
-set_design_code('MC2010')
 
-# Create a concrete and a reinforcement
-fck = 45
-fyk = 450
-ftk = 550
-Es = 206000
-epsuk = 0.007184466019417476
+def generate_steel_constitutive_law():
+    """Return strain and stress arrays for the custom steel law."""
+    E0 = 206000
+    stress_yield = 450
+    stress_ultimate = 530
+    n = 16
+    m = 4
+    E02 = E0 / (1 + 0.002 * n * (E0 / stress_yield))
+    strain_yield = stress_yield / E0 + 0.002
+    strain_ultimate_additional = 0.1
+    stress = np.concatenate(
+        (
+            np.linspace(0, stress_yield, 100),
+            np.linspace(stress_yield, stress_ultimate, 100)[1:],
+        )
+    )
+    strain = np.empty_like(stress)
+    below_yield = stress <= stress_yield
+    strain[below_yield] = (
+        stress[below_yield] / E0
+        + 0.002 * (stress[below_yield] / stress_yield) ** n
+    )
+    above_yield = ~below_yield
+    strain[above_yield] = (
+        (stress[above_yield] - stress_yield) / E02
+        + strain_yield
+        + strain_ultimate_additional
+        * (
+            (stress[above_yield] - stress_yield)
+            / (stress_ultimate - stress_yield)
+        )
+        ** m
+    )
+    return strain, stress
 
-# These factory functions create concrete and reinforcement materials according
-# to the globally set design code
-concrete = create_concrete(fck=fck)
-reinforcement = create_reinforcement(fyk=fyk, Es=Es, ftk=ftk, epsuk=epsuk)
 
-# Create a rectangular geometry
-width = 250
-height = 500
+def generate_concrete_constitutive_law():
+    """Return strain and stress arrays for the custom concrete law."""
+    young_modulus = 34000
+    tensile_strength = 5
+    stress = np.linspace(0, tensile_strength, 100)
+    strain = stress / young_modulus
+    return strain, stress
+
+
+def generate_bond_slip_law():
+    """Return the bond-slip law used in the TCM V13 example."""
+    slip = np.concatenate(
+        (
+            np.linspace(0, 0.5, 100, endpoint=False),
+            np.linspace(0.5, 2.0, 100),
+        )
+    )
+    tau = np.empty_like(slip)
+
+    rising = slip < 0.5
+    normalized_slip = slip[rising] / 0.5
+    tau[rising] = 10 * (2 * np.sqrt(normalized_slip) - normalized_slip)
+
+    descending = (slip >= 0.5) & (slip < 1.5)
+    normalized_slip = (slip[descending] - 0.5) / (1.5 - 0.5)
+    tau[descending] = 10 - 5 * (
+        3 * normalized_slip**2 - 2 * normalized_slip**3
+    )
+    tau[slip >= 1.5] = 5
+    return slip, tau
+
+
+steel_const_law_strain, steel_const_law_stress = (
+    generate_steel_constitutive_law()
+)
+concrete_const_law_strain, concrete_const_law_stress = (
+    generate_concrete_constitutive_law()
+)
+bond_slip_array, bond_tau_array = generate_bond_slip_law()
+
+# The custom laws are also assigned to the geometry materials; the TCM call
+# below uses the tabulated arrays directly.
+steel_material = GenericMaterial(
+    density=7850,
+    constitutive_law=UserDefined(
+        steel_const_law_strain, steel_const_law_stress
+    ),
+    name='Custom steel',
+)
+concrete_material = GenericMaterial(
+    density=2400,
+    constitutive_law=UserDefined(
+        concrete_const_law_strain, concrete_const_law_stress
+    ),
+    name='Custom concrete',
+)
+
+width = 250 / 2
+height = 500 / 2
+diameter_reinf = 25
 polygon = Polygon(
     [
         (-width / 2, -height / 2),
@@ -35,114 +113,128 @@ polygon = Polygon(
         (width / 2, height / 2),
         (-width / 2, height / 2),
     ]
-)  # We leverage shapely to create geometries
-geometry = SurfaceGeometry(
-    poly=polygon, material=concrete
-)  # A SurfaceGeometry is a shapely Polygon with an assigned material
-
-# Add reinforcement
-diameter_reinf = 25
-cover = 50
-
-geometry = add_reinforcement(
-    geometry,
-    (
-        -width / 2 + cover + diameter_reinf / 2,
-        -height / 2 + cover + diameter_reinf / 2,
-    ),
-    diameter_reinf,
-    reinforcement,
-)  # The add_reinforcement function returns a CompoundGeometry
-geometry = add_reinforcement(
-    geometry,
-    (
-        width / 2 - cover - diameter_reinf / 2,
-        -height / 2 + cover + diameter_reinf / 2,
-    ),
-    diameter_reinf,
-    reinforcement,
 )
-geometry = add_reinforcement(
-    geometry,
-    (
-        -width / 2 + cover + diameter_reinf / 2,
-        height / 2 - cover - diameter_reinf / 2,
-    ),
-    diameter_reinf,
-    reinforcement,
-)
-geometry = add_reinforcement(
-    geometry,
-    (
-        width / 2 - cover - diameter_reinf / 2,
-        height / 2 - cover - diameter_reinf / 2,
-    ),
-    diameter_reinf,
-    reinforcement,
-)
+geometry = SurfaceGeometry(poly=polygon, material=concrete_material)
+reinforcement_coordinates = ((0, 0),)
+for coordinates in reinforcement_coordinates:
+    geometry = add_reinforcement(
+        geometry, coordinates, diameter_reinf, steel_material
+    )
 
-# Create section
 section = BeamSection(geometry)
+area_steel = section.gross_properties.area_reinforcement
+area_concrete = section.gross_properties.area - area_steel
 
-#Fmax = section.section_calculator.calculate_limit_axial_load()
-#Fmax_Tensile = Fmax[1]
-#print(Fmax_Tensile)
+maximum_steel_force = area_steel * steel_const_law_stress[-1]
+force_array = np.linspace(0, 0.999*maximum_steel_force, 1000)
+epsilon_tcm_lambda0999 = (
+    section.section_calculator.get_axial_strain_according_to_TCM_geeneric(
+        force_array=force_array,
+        steel_const_law_strain=steel_const_law_strain,
+        steel_const_law_stress=steel_const_law_stress,
+        concrete_const_law_strain=concrete_const_law_strain,
+        concrete_const_law_stress=concrete_const_law_stress,
+        bond_slip_array=bond_slip_array,
+        bond_tau_array=bond_tau_array,
+        lambda_=0.999,
+    )
+)
+epsilon_tcm_lambda05 = (
+    section.section_calculator.get_axial_strain_according_to_TCM_geeneric(
+        force_array=force_array,
+        steel_const_law_strain=steel_const_law_strain,
+        steel_const_law_stress=steel_const_law_stress,
+        concrete_const_law_strain=concrete_const_law_strain,
+        concrete_const_law_stress=concrete_const_law_stress,
+        bond_slip_array=bond_slip_array,
+        bond_tau_array=bond_tau_array,
+        lambda_=0.5,
+    )
+)
+epsilon_tcm_lambda067 = (
+    section.section_calculator.get_axial_strain_according_to_TCM_geeneric(
+        force_array=force_array,
+        steel_const_law_strain=steel_const_law_strain,
+        steel_const_law_stress=steel_const_law_stress,
+        concrete_const_law_strain=concrete_const_law_strain,
+        concrete_const_law_stress=concrete_const_law_stress,
+        bond_slip_array=bond_slip_array,
+        bond_tau_array=bond_tau_array,
+        lambda_=0.67,
+    )
+)
 
 
+def get_strain_on_naked_steel(force):
+    """Return steel strain for a force carried by the reinforcement alone."""
+    if force < 0 or force > maximum_steel_force:
+        raise ValueError(
+            'Force must be between zero and the naked-steel failure force.'
+        )
+    steel_stress = force / area_steel
+    return float(
+        np.interp(
+            steel_stress,
+            steel_const_law_stress,
+            steel_const_law_strain,
+        )
+    )
 
 
-#-----------------------------------------------Applicazione TCM----------------------------------------------------
+strain_naked_steel = np.array(
+    [get_strain_on_naked_steel(force) for force in force_array]
+)
 
-#Additional iput required for TCM
-As=section.gross_properties.area_reinforcement    #Area reinforcement
-Ac=section.gross_properties.area-As               #Area concrete
+strain_perfect_bond = np.linspace(
+    0,
+    min(steel_const_law_strain[-1], concrete_const_law_strain[-1]),
+    1000,
+)
+stress_steel_perfect_bond = np.interp(
+    strain_perfect_bond,
+    steel_const_law_strain,
+    steel_const_law_stress,
+)
+stress_concrete_perfect_bond = np.interp(
+    strain_perfect_bond,
+    concrete_const_law_strain,
+    concrete_const_law_stress,
+)
+force_perfect_bond = (
+    area_steel * stress_steel_perfect_bond
+    + area_concrete * stress_concrete_perfect_bond
+)
 
-def GenerateSteelConstLaw():
-    E0=206000
-    Sigma02=450
-    SigmaU=530
-    n=16
-    m=4
-    E02=E0/(1+0.002*n*(E0/Sigma02))
-    eps02=Sigma02/E0+0.002
-    epsu=0.1
-    stress=np.linspace(0,Sigma02,100)
-    stress=np.concatenate((stress,np.linspace(Sigma02,SigmaU,100)[1:]))
-    strain=np.empty_like(stress)
-    strain[stress<=Sigma02]=stress[stress<=Sigma02]/E0+0.002*(stress[stress<=Sigma02]/Sigma02)**n
-    strain[stress>Sigma02]=(stress[stress>Sigma02]-Sigma02)/E02+eps02+epsu*((stress[stress>Sigma02]-Sigma02)/(SigmaU-Sigma02))**m
-    return strain,stress
-Steel_const_law_strain,Steel_const_law_stress=GenerateSteelConstLaw()
-
-def GenerateConcreteConstLaw():
-    #legge di Hordijk
-    Ec=34000
-    SigmaC=5
-    stress=np.linspace(0,SigmaC,100)
-    strain=stress/Ec
-    return strain,stress
-Concrete_const_law_strain,Concrete_const_law_stress=GenerateConcreteConstLaw()
-
-
-#application of the TCM
-Fmax_Tensile=As*ftk
-F_array=np.linspace(0,Fmax_Tensile,1000)
-Eps_array=section.section_calculator.get_axial_strain_according_to_TCM_numeric(force_array=F_array,lambda_=0.67)
-
-#plot
 fig, ax = plt.subplots()
-ax.plot(Eps_array, F_array, '-k')
+ax.plot(epsilon_tcm_lambda0999, force_array, label=f'TCM, lambda = {0.999}')
+ax.plot(epsilon_tcm_lambda05, force_array, label=f'TCM, lambda = {0.5}')
+ax.plot(epsilon_tcm_lambda067, force_array, label=f'TCM, lambda = {0.67}')
+ax.plot(
+    strain_naked_steel,
+    force_array,
+    '--',
+    label='Naked steel',
+)
+ax.plot(
+    strain_perfect_bond,
+    force_perfect_bond,
+    ':',
+    label='Perfect bond',
+)
 ax.grid()
-ax.set_xlabel('epsilon$ [-]')
-ax.set_ylabel('F$ [N]')
+ax.set_xlabel('Average strain, epsilon [-]')
+ax.set_ylabel('Axial force, F [N]')
+ax.legend()
+ax.set_xlim([0, 0.02])
+ax.axhline(
+    y=maximum_steel_force,
+    color='red',
+    linestyle='--',
+    label='Maximum possible force (steel failure)',
+)
+fig.tight_layout()
 
-#optional: add naked steel curve on graph, only for comparison
-def GetEpsOnSteel(ForceOnSteel):
-    #to be written
-    return Eps
-Strain_NakedSteel=np.array([GetEpsOnSteel(force) for force in F_array])
-ax.plot(Strain_NakedSteel, F_array, '-k')
-
-#optional: add bonded curve on graph, only for comparison. To be written.
+print("Maximum crack spacing is printed every time section.section_calculator.get_axial_strain_according_to_TCM_geeneric() is called.")
+print("It can be disabled in structuralcodes -> sections -> _tcm_generic -> _find_maximum_crack_spacing.")
 
 plt.show()

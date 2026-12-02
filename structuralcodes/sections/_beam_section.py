@@ -24,6 +24,7 @@ from structuralcodes.materials.reinforcement import Reinforcement
 
 from ..core.base import Section, SectionCalculator
 from ..core.errors import InformationWarning, NoConvergenceWarning
+from ._tcm_generic import get_tcm_generic_strain
 from .section_integrators import SectionIntegrator, integrator_factory
 
 
@@ -1100,6 +1101,101 @@ class BeamSectionCalculator(SectionCalculator):
                 )
                 for force in forces
             ]
+        )
+
+    def get_axial_strain_according_to_TCM_generic(
+        self,
+        force_array: t.Optional[ArrayLike] = None,
+        *,
+        steel_const_law_strain: ArrayLike,
+        steel_const_law_stress: ArrayLike,
+        concrete_const_law_strain: ArrayLike,
+        concrete_const_law_stress: ArrayLike,
+        bond_slip_array: ArrayLike,
+        bond_tau_array: ArrayLike,
+        lambda_: float = 0.67,
+    ) -> np.ndarray:
+        """Calculate average tensile strain using custom TCM material laws.
+
+        Unlike :meth:`get_axial_strain_according_to_TCM`, this method solves
+        the bond-slip differential equation numerically. The maximum crack
+        spacing is found from the transition between steel and concrete
+        failure, and the force-strain curve is computed for
+        ``lambda_ * MaximumCrackSpacing``.
+
+        The steel and concrete inputs are strain-stress arrays. The bond
+        inputs are slip and bond-stress arrays. Stress-strain laws must be
+        strictly increasing and start at zero; the bond-slip law must start
+        at zero and use increasing slip coordinates.
+
+        Args:
+            force_array: Tensile forces in N at which to return average
+                strain. If omitted, 1000 points from zero to the generated
+                curve's maximum force are used.
+            steel_const_law_strain: Steel strains for the tabulated law.
+            steel_const_law_stress: Steel stresses in MPa for the tabulated
+                law.
+            concrete_const_law_strain: Concrete strains for the tabulated law.
+            concrete_const_law_stress: Concrete stresses in MPa for the
+                tabulated law.
+            bond_slip_array: Slip values in mm for the bond-slip law.
+            bond_tau_array: Bond stresses in MPa corresponding to
+                ``bond_slip_array``.
+            lambda_: Factor multiplying the calculated maximum crack spacing.
+
+        Returns:
+            Average axial strains corresponding to ``force_array``.
+
+        Raises:
+            ValueError: If geometry, laws, or forces are invalid.
+            RuntimeError: If the numerical solution does not converge or
+                a maximum crack spacing cannot be found.
+        """
+        geometries = self.section.geometry.geometries
+        reinforcement = self.section.geometry.point_geometries
+        if not reinforcement:
+            raise ValueError('The TCM requires reinforcement bars.')
+        if not geometries:
+            raise ValueError('The TCM requires concrete surface geometries.')
+        area_steel = sum(geo.area for geo in reinforcement)
+        area_concrete = sum(geo.area for geo in geometries) - area_steel
+        bond_perimeter = sum(math.pi * geo.diameter for geo in reinforcement)
+        return get_tcm_generic_strain(
+            force_array,
+            area_steel=area_steel,
+            area_concrete=area_concrete,
+            bond_perimeter=bond_perimeter,
+            steel_const_law_strain=steel_const_law_strain,
+            steel_const_law_stress=steel_const_law_stress,
+            concrete_const_law_strain=concrete_const_law_strain,
+            concrete_const_law_stress=concrete_const_law_stress,
+            bond_slip_array=bond_slip_array,
+            bond_tau_array=bond_tau_array,
+            lambda_=lambda_,
+        )
+
+    def get_axial_strain_according_to_TCM_geeneric(
+        self,
+        force_array: t.Optional[ArrayLike] = None,
+        *,
+        steel_const_law_strain: ArrayLike,
+        steel_const_law_stress: ArrayLike,
+        concrete_const_law_strain: ArrayLike,
+        concrete_const_law_stress: ArrayLike,
+        bond_slip_array: ArrayLike,
+        bond_tau_array: ArrayLike,
+        lambda_: float = 0.67,
+    ) -> np.ndarray:
+        """Alias for the generic TCM method using its historical spelling."""
+        return self.get_axial_strain_according_to_TCM_generic(
+            force_array,
+            steel_const_law_strain=steel_const_law_strain,
+            steel_const_law_stress=steel_const_law_stress,
+            concrete_const_law_strain=concrete_const_law_strain,
+            concrete_const_law_stress=concrete_const_law_stress,
+            bond_slip_array=bond_slip_array,
+            bond_tau_array=bond_tau_array,
+            lambda_=lambda_,
         )
 
     @property

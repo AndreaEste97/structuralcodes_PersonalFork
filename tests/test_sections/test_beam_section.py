@@ -115,6 +115,47 @@ def test_get_axial_strain_according_to_tcm():
         )
 
 
+def test_get_axial_strain_according_to_tcm_generic():
+    """Test the TCM solver with user-provided constitutive laws."""
+    concrete = ConcreteMC2010(45)
+    steel = ReinforcementMC2010(
+        fyk=450,
+        Es=206000,
+        ftk=550,
+        epsuk=0.007,
+    )
+    geometry = SurfaceGeometry(
+        Polygon(((-25, -25), (25, -25), (25, 25), (-25, 25))),
+        concrete,
+    )
+    geometry = add_reinforcement(geometry, (0, 0), 10, steel)
+    calculator = BeamSection(geometry).section_calculator
+    strain = calculator.get_axial_strain_according_to_TCM_generic(
+        force_array=[0.0, 100.0, 500.0],
+        steel_const_law_strain=[0.0, 0.001, 0.005],
+        steel_const_law_stress=[0.0, 200.0, 500.0],
+        concrete_const_law_strain=[0.0, 0.0001, 0.0002],
+        concrete_const_law_stress=[0.0, 3.0, 5.0],
+        bond_slip_array=[0.0, 0.001, 0.005, 0.01],
+        bond_tau_array=[0.0, 8.0, 4.0, 4.0],
+    )
+
+    assert strain.shape == (3,)
+    assert np.all(np.isfinite(strain))
+    assert strain[0] == 0.0
+    assert np.all(np.diff(strain) > 0)
+    with pytest.raises(ValueError, match='strictly increasing'):
+        calculator.get_axial_strain_according_to_TCM_geeneric(
+            force_array=[0.0],
+            steel_const_law_strain=[0.0, 0.001, 0.005],
+            steel_const_law_stress=[0.0, 0.0, 500.0],
+            concrete_const_law_strain=[0.0, 0.0001, 0.0002],
+            concrete_const_law_stress=[0.0, 3.0, 5.0],
+            bond_slip_array=[0.0, 0.001, 0.005, 0.01],
+            bond_tau_array=[0.0, 8.0, 4.0, 4.0],
+        )
+
+
 # Test rectangular section
 def test_rectangular_section():
     """Test rectangular section."""

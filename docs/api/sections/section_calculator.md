@@ -21,6 +21,9 @@
     .. automethod:: calculate_mm_interaction_domain
     .. automethod:: calculate_strain_profile
 
+    .. automethod:: get_axial_strain_according_to_TCM
+    .. automethod:: get_axial_strain_according_to_TCM_generic
+    .. automethod:: get_axial_strain_according_to_TCM_geeneric
     .. automethod:: get_balanced_failure_strain
     .. automethod:: find_equilibrium_fixed_pivot
     .. automethod:: find_equilibrium_fixed_curvature
